@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { clearNfcEvents, fetchNfcLive, setNfcTestMode } from "@/lib/nfc-api";
-import type { NfcDevice, NfcScanEvent } from "@/types/nfc";
+import type { NfcDevice, NfcEnrollment, NfcScanEvent } from "@/types/nfc";
 import AdminPageHeader from "./AdminPageHeader";
 import NfcTabs from "./NfcTabs";
 
@@ -30,6 +30,14 @@ function resultStyle(event: NfcScanEvent): ResultStyle {
       return event.employeeName
         ? { label: "Test · tanımlı", bg: "#ede9fe", fg: "#5b21b6" }
         : { label: "Test · tanımsız", bg: "#fef3c7", fg: "#92400e" };
+    case "disabled":
+      return { label: "İptal kart!", bg: "#fee2e2", fg: "#991b1b" };
+    case "enrolled":
+      return { label: "Kart tanımlandı", bg: "#ede9fe", fg: "#5b21b6" };
+    case "enroll_conflict":
+      return { label: "Kart başkasına ait", bg: "#fee2e2", fg: "#991b1b" };
+    case "notime":
+      return { label: "Saati bilinmiyor", bg: "#fee2e2", fg: "#991b1b" };
     default:
       return { label: event.result, bg: "#f4f4f5", fg: "#52525b" };
   }
@@ -134,6 +142,7 @@ export default function NfcLivePage() {
   const [events, setEvents] = useState<NfcScanEvent[]>([]);
   const [devices, setDevices] = useState<NfcDevice[]>([]);
   const [testMode, setTestMode] = useState(false);
+  const [enrollment, setEnrollment] = useState<NfcEnrollment | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -147,6 +156,7 @@ export default function NfcLivePage() {
       const data = await fetchNfcLive(lastIdRef.current);
       setDevices(data.devices);
       setTestMode(data.testMode);
+      setEnrollment(data.enrollment ?? null);
       setSkewMs(new Date(data.serverTime).getTime() - Date.now());
       if (data.events.length) {
         const first = lastIdRef.current === 0;
@@ -216,6 +226,12 @@ export default function NfcLivePage() {
       <NfcTabs />
 
       {error && <div className="admin-alert admin-alert-error mt-4">{error}</div>}
+      {enrollment && (
+        <div className="admin-alert admin-alert-warn mt-4">
+          Kart atama modu açık: okutulacak ilk kart <b>{enrollment.employeeName}</b> personeline
+          tanımlanacak.
+        </div>
+      )}
 
       {/* Test modu */}
       <section className="admin-card settings-section mt-4">
@@ -271,7 +287,9 @@ export default function NfcLivePage() {
             </div>
             <div className="font-mono admin-muted mt-1">{last.uid}</div>
             <div className="admin-muted text-sm mt-1">
-              {timeOf(last.createdAt)} · {agoText(now + skewMs - new Date(last.createdAt).getTime())}
+              {timeOf(last.scannedAt ?? last.createdAt)} ·{" "}
+              {agoText(now + skewMs - new Date(last.scannedAt ?? last.createdAt).getTime())}
+              {last.offline && " · çevrimdışı kayıt"}
             </div>
             {!last.employeeName && (
               <Link href="/admin/kartlar" className="admin-btn-primary mt-3 inline-block">
@@ -316,7 +334,11 @@ export default function NfcLivePage() {
       <section className="admin-card settings-section">
         <div className="settings-section-head">
           <h2 className="text-base font-semibold">Okutma akışı</h2>
-          <p className="settings-section-desc">Her 2 saniyede güncellenir. Son 100 okutma gösterilir.</p>
+          <p className="settings-section-desc">
+            Her 2 saniyede güncellenir. Son 100 okutma gösterilir. İnternet kesikken yapılan okutmalar
+            cihazda saklanır ve bağlantı gelince gerçek saatleriyle &quot;çevrimdışı&quot; etiketiyle düşer.
+            &quot;Saati bilinmiyor&quot; olanlar yoklamaya yazılamadı; gerekirse Yoklama&apos;dan elle ekleyin.
+          </p>
         </div>
         {events.length === 0 ? (
           <p className="admin-muted text-sm">Kayıt yok.</p>
@@ -341,7 +363,14 @@ export default function NfcLivePage() {
                       transition: "background 0.6s",
                     }}
                   >
-                    <td className="font-mono">{timeOf(e.createdAt)}</td>
+                    <td className="font-mono">
+                      {e.scannedAt ? timeOf(e.scannedAt) : "—"}
+                      {e.offline && (
+                        <div className="admin-muted text-xs" title={`Sunucuya ulaştı: ${timeOf(e.createdAt)}`}>
+                          çevrimdışı · {timeOf(e.createdAt, false)}&apos;de geldi
+                        </div>
+                      )}
+                    </td>
                     <td>
                       <Badge style={resultStyle(e)} />
                     </td>

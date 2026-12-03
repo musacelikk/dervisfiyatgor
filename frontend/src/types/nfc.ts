@@ -4,6 +4,29 @@ export interface NfcCard {
   employeeName: string;
   employeeActive: boolean;
   createdAt: string;
+  /** false = kayıp/iptal */
+  active: boolean;
+  disabledAt: string | null;
+  disabledNote: string | null;
+  lastScanAt: string | null;
+}
+
+export interface NfcEnrollment {
+  employeeId: number;
+  employeeName: string;
+  expiresAt: string;
+}
+
+export interface NotifySettings {
+  absent: boolean;
+  late: boolean;
+  noCheckout: boolean;
+  deviceOffline: boolean;
+}
+
+export interface NotifyStatus {
+  configured: boolean;
+  settings: NotifySettings;
 }
 
 export interface NfcUnknownScan {
@@ -23,6 +46,7 @@ export interface NfcOverview {
   cards: NfcCard[];
   unknown: NfcUnknownScan[];
   employees: NfcEmployeeOption[];
+  enrollment: NfcEnrollment | null;
 }
 
 export type NfcEventResult =
@@ -31,7 +55,11 @@ export type NfcEventResult =
   | "duplicate"
   | "unknown"
   | "inactive"
-  | "test";
+  | "test"
+  | "notime"
+  | "disabled"
+  | "enrolled"
+  | "enroll_conflict";
 
 export interface NfcScanEvent {
   id: number;
@@ -42,6 +70,9 @@ export interface NfcScanEvent {
   employeeName: string | null;
   deviceId: string | null;
   testMode: boolean;
+  /** Okutmanın gerçek zamanı; çevrimdışı kayıtlarda sunucuya ulaştığı andan önce olabilir. */
+  scannedAt: string | null;
+  offline: boolean;
 }
 
 export interface NfcDevice {
@@ -58,5 +89,6 @@ export interface NfcLiveData {
   events: NfcScanEvent[];
   devices: NfcDevice[];
   testMode: boolean;
+  enrollment: NfcEnrollment | null;
   serverTime: string;
 }

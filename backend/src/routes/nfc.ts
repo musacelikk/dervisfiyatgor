@@ -2,7 +2,14 @@ import crypto from "crypto";
 import { Router, type Request } from "express";
 import { getAuditContext } from "../lib/auditContext";
 import { logAuditFromContext } from "../services/audit";
-import { NfcCardError, handleScan, touchDevice, type DeviceInfo } from "../services/nfcCards";
+import {
+  NfcCardError,
+  getEnrollment,
+  handleScan,
+  touchDevice,
+  type DeviceInfo,
+} from "../services/nfcCards";
+import { getNfcTestMode } from "../services/settings";
 
 /** Dükkandaki ESP32 + PN532 kart okuyucunun çağırdığı uç.
  *  Yetki: "X-Device-Key" başlığı = backend .env içindeki NFC_DEVICE_KEY. */
@@ -47,7 +54,15 @@ router.post("/ping", async (req, res) => {
   if (rejectUnauthorized(req, res)) return;
   try {
     await touchDevice(deviceInfo(req));
-    res.json({ ok: true, serverTime: new Date().toISOString() });
+    const [enroll, testMode] = await Promise.all([getEnrollment(), getNfcTestMode()]);
+    // Cihaz bekleme ekranında "Kart tanımlama modu" / "TEST" gösterebilsin diye
+    res.json({
+      ok: true,
+      serverTime: new Date().toISOString(),
+      testMode,
+      enrollFor: enroll?.employeeName ?? null,
+      enrollExpiresAt: enroll?.expiresAt ?? null,
+    });
   } catch (err) {
     console.error("NFC ping hatası:", err);
     res.status(500).json({ error: "Ping kaydedilemedi." });
@@ -61,7 +76,11 @@ router.post("/scan", async (req, res) => {
   const ctx = getAuditContext(req, "system");
 
   try {
-    const result = await handleScan(req.body?.uid, deviceInfo(req));
+    const result = await handleScan(req.body?.uid, deviceInfo(req), {
+      scannedAtEpoch: req.body?.scannedAtEpoch,
+      ageMs: req.body?.ageMs,
+      timeUnknown: req.body?.timeUnknown,
+    });
 
     if (result.result === "checkin" || result.result === "checkout") {
       logAuditFromContext(
