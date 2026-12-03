@@ -8,6 +8,7 @@ import type {
   AttendanceSummary,
   ClosedDay,
   ClosedDayType,
+  PresentNow,
   ShiftEntry,
 } from "@/types/shift";
 
@@ -57,6 +58,13 @@ export async function fetchAttendanceReport(
     "Rapor yüklenemedi."
   );
   return body.report;
+}
+
+/** "Şu an" paneli: bugün kim içeride, kim çıktı, kim gelmedi. */
+export function fetchPresentNow(): Promise<PresentNow> {
+  return jsonFetch<PresentNow>("/api/admin/shifts/now", "Anlık durum yüklenemedi.", {
+    cache: "no-store",
+  });
 }
 
 /** Tek personelin takvim detayı + aylık özeti. */

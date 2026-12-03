@@ -18,6 +18,34 @@ export type ShiftEntry = {
   status: AttendanceStatus;
   note: string | null;
   createdBy: string | null;
+  /** Girişin nereden geldiği: NFC kart, 4 haneli kod/telefon (istisna) veya yönetici. */
+  source: EntrySource;
+};
+
+export type EntrySource = "card" | "code" | "admin";
+
+/** "Şu an" paneli: bugün kim içeride, kim çıktı, kim gelmedi. */
+export type PresentNowPerson = {
+  employeeId: number;
+  employeeName: string;
+  shift: EmployeeShift;
+  expectedStart: string;
+  checkInAt: string | null;
+  checkOutAt: string | null;
+  source: EntrySource | null;
+  isLate: boolean;
+  lateMinutes: number;
+  excuse: string | null;
+};
+
+export type PresentNow = {
+  workDate: string;
+  serverTime: string;
+  isOffDay: boolean;
+  offNote: string | null;
+  inside: PresentNowPerson[];
+  left: PresentNowPerson[];
+  notArrived: PresentNowPerson[];
 };
 
 /** Bir günün neden izinli sayıldığı: haftalık otomatik izin mi, elle eklenen tatil mi. */
@@ -69,6 +97,14 @@ export type AttendanceReportEmployee = {
   off: number;
   late: number;
   lateMinutes: number;
+  /** Toplam çalışma süresi (dk). Açık kayıtlarda şimdiye / akşam ezanına kadar sayılır. */
+  workMinutes: number;
+  /** Beklenen süreyi (vardiya başlangıcı → akşam ezanı) aşan kısım (dk). */
+  overtimeMinutes: number;
+  /** Girişin kaynağına göre gün sayıları. */
+  cardDays: number;
+  codeDays: number;
+  adminDays: number;
 };
 
 export type AttendanceReport = {
@@ -80,6 +116,11 @@ export type AttendanceReport = {
   off: number;
   late: number;
   lateMinutes: number;
+  workMinutes: number;
+  overtimeMinutes: number;
+  cardDays: number;
+  codeDays: number;
+  adminDays: number;
   perEmployee: AttendanceReportEmployee[];
 };
 

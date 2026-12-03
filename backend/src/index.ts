@@ -38,6 +38,7 @@ import { initDatabase, isPostgres } from "./lib/database";
 import { scheduleProductNormBackfill } from "./lib/backfillProductNorms";
 import { runDataMigrations } from "./lib/dataMigrations";
 import { closeExpiredShiftEntries } from "./services/shifts";
+import { runNotificationChecks } from "./services/notifications";
 
 const app = express();
 const PORT = Number(process.env.PORT) || 4000;
@@ -108,6 +109,11 @@ if (!isVercel) {
             console.error("Mesai süpürme hatası:", err)
           );
         }, 15 * 60 * 1000);
+        // Telegram bildirimleri (geç giriş, gelmeyen, çıkış okutmayan, çevrimdışı cihaz)
+        const notify = () =>
+          runNotificationChecks().catch((err) => console.error("Bildirim hatası:", err));
+        setTimeout(notify, 60 * 1000);
+        setInterval(notify, 5 * 60 * 1000);
       });
     })
     .catch((err) => {

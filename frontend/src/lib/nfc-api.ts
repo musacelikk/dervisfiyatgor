@@ -1,4 +1,13 @@
-import type { NfcCard, NfcLiveData, NfcOverview, NfcUnknownScan } from "@/types/nfc";
+import type {
+  NfcCard,
+  NfcEnrollment,
+  NfcLiveData,
+  NfcOverview,
+  NfcScanEvent,
+  NfcUnknownScan,
+  NotifySettings,
+  NotifyStatus,
+} from "@/types/nfc";
 
 async function nfcFetch<T>(url: string, fallback: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, { cache: "no-store", ...init });
@@ -51,4 +60,57 @@ export function setNfcTestMode(enabled: boolean): Promise<{ testMode: boolean }>
 
 export function clearNfcEvents(): Promise<{ events: [] }> {
   return nfcFetch("/api/admin/nfc/events", "Kayıtlar silinemedi.", { method: "DELETE" });
+}
+
+export function setNfcCardActive(
+  uid: string,
+  active: boolean,
+  note?: string
+): Promise<{ cards: NfcCard[] }> {
+  return nfcFetch(`/api/admin/nfc/cards/${encodeURIComponent(uid)}`, "Kart güncellenemedi.", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ active, note }),
+  });
+}
+
+export async function fetchNfcCardHistory(uid: string): Promise<NfcScanEvent[]> {
+  const body = await nfcFetch<{ events: NfcScanEvent[] }>(
+    `/api/admin/nfc/cards/${encodeURIComponent(uid)}/history`,
+    "Kart geçmişi yüklenemedi."
+  );
+  return body.events;
+}
+
+export async function startNfcEnrollment(employeeId: number): Promise<NfcEnrollment> {
+  const body = await nfcFetch<{ enrollment: NfcEnrollment }>(
+    "/api/admin/nfc/enroll",
+    "Kart atama modu başlatılamadı.",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ employeeId }),
+    }
+  );
+  return body.enrollment;
+}
+
+export function cancelNfcEnrollment(): Promise<{ enrollment: null }> {
+  return nfcFetch("/api/admin/nfc/enroll", "İptal edilemedi.", { method: "DELETE" });
+}
+
+export function fetchNotifyStatus(): Promise<NotifyStatus> {
+  return nfcFetch<NotifyStatus>("/api/admin/nfc/notify", "Bildirim ayarları yüklenemedi.");
+}
+
+export function saveNotifySettings(settings: Partial<NotifySettings>): Promise<NotifyStatus> {
+  return nfcFetch<NotifyStatus>("/api/admin/nfc/notify", "Bildirim ayarları kaydedilemedi.", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(settings),
+  });
+}
+
+export function sendNotifyTest(): Promise<{ ok: boolean; sent: number }> {
+  return nfcFetch("/api/admin/nfc/notify/test", "Test mesajı gönderilemedi.", { method: "POST" });
 }

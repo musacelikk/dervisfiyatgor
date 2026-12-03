@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import AdminModal from "./AdminModal";
 import AdminIconButton from "./AdminIconButton";
 import EmployeeAttendanceDetail from "./EmployeeAttendanceDetail";
+import AttendanceNowPanel from "./AttendanceNowPanel";
+import EntrySourceBadge from "./EntrySourceBadge";
 import { IconEdit, IconTrash } from "./AdminIcons";
 import { fetchEmployees } from "@/lib/admin-api";
 import {
@@ -113,6 +115,68 @@ function ReportNum({
       )}
     </td>
   );
+}
+
+function hoursText(minutes: number): string {
+  if (minutes <= 0) return "—";
+  return formatLateMinutes(minutes);
+}
+
+/** Rapor tablosunu Excel'e aktarır (maaş/puantaj için saatler ondalık da verilir). */
+async function exportReportExcel(report: AttendanceReport): Promise<void> {
+  const XLSX = await import("xlsx");
+  const toHours = (m: number) => Math.round((m / 60) * 100) / 100;
+  const header = [
+    "Personel",
+    "Tam gün",
+    "Yarım gün",
+    "Gelmedi",
+    "İzinli",
+    "Geç giriş (adet)",
+    "Geç süre (dk)",
+    "Çalışma (saat)",
+    "Fazla mesai (saat)",
+    "Kartla giriş (gün)",
+    "Kodla giriş (gün)",
+    "Elle girilen (gün)",
+  ];
+  const line = (r: {
+    full: number;
+    half: number;
+    absent: number;
+    off: number;
+    late: number;
+    lateMinutes: number;
+    workMinutes: number;
+    overtimeMinutes: number;
+    cardDays: number;
+    codeDays: number;
+    adminDays: number;
+  }) => [
+    r.full,
+    r.half,
+    r.absent,
+    r.off,
+    r.late,
+    r.lateMinutes,
+    toHours(r.workMinutes),
+    toHours(r.overtimeMinutes),
+    r.cardDays,
+    r.codeDays,
+    r.adminDays,
+  ];
+  const rows = [
+    [`Yoklama raporu ${report.from} – ${report.to}`],
+    [],
+    header,
+    ...report.perEmployee.map((r) => [r.employeeName, ...line(r)]),
+    ["TOPLAM", ...line(report)],
+  ];
+  const sheet = XLSX.utils.aoa_to_sheet(rows);
+  sheet["!cols"] = [{ wch: 22 }, ...header.slice(1).map(() => ({ wch: 14 }))];
+  const book = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(book, sheet, "Rapor");
+  XLSX.writeFile(book, `yoklama-raporu-${report.from}_${report.to}.xlsx`);
 }
 
 /** Yoklama satırının geç giriş rozeti — vardiya sınırı aşıldığında görünür. */
@@ -338,6 +402,9 @@ export default function AttendancePage() {
         </div>
       </div>
 
+      {/* Şu an içeride / gelmeyen / çıkan */}
+      <AttendanceNowPanel refreshKey={rows.length} />
+
       {/* Filtreler */}
       <div className="admin-toolbar-card mt-4">
         <div className="attendance-presets ">
@@ -486,6 +553,11 @@ export default function AttendancePage() {
                       <th className="attendance-report-num">Geç giriş</th>
                       <th className="attendance-report-num">Geç süre</th>
                       <th className="attendance-report-num">İzinli</th>
+                      <th className="attendance-report-num">Çalışma</th>
+                      <th className="attendance-report-num">Fazla mesai</th>
+                      <th className="attendance-report-num" title="Kartla / kodla giriş yapılan gün sayısı">
+                        Kart / Kod
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
@@ -514,6 +586,17 @@ export default function AttendancePage() {
                           )}
                         </td>
                         <ReportNum value={row.off} tone="off" />
+                        <td className="attendance-report-num">{hoursText(row.workMinutes)}</td>
+                        <td className="attendance-report-num">{hoursText(row.overtimeMinutes)}</td>
+                        <td className="attendance-report-num">
+                          {row.cardDays + row.codeDays + row.adminDays === 0 ? (
+                            <span className="attendance-report-zero">—</span>
+                          ) : (
+                            <span title={row.adminDays ? `${row.adminDays} gün elle girildi` : undefined}>
+                              {row.cardDays} / <b style={{ color: row.codeDays ? "#b45309" : undefined }}>{row.codeDays}</b>
+                            </span>
+                          )}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -528,11 +611,33 @@ export default function AttendancePage() {
                         {formatLateMinutes(report.lateMinutes)}
                       </td>
                       <td className="attendance-report-num">{report.off}</td>
+                      <td className="attendance-report-num">{hoursText(report.workMinutes)}</td>
+                      <td className="attendance-report-num">{hoursText(report.overtimeMinutes)}</td>
+                      <td className="attendance-report-num">
+                        {report.cardDays} / {report.codeDays}
+                      </td>
                     </tr>
                   </tfoot>
                 </table>
               </div>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  className="admin-btn-secondary"
+                  onClick={() =>
+                    void exportReportExcel(report).catch((err) =>
+                      setError(err instanceof Error ? err.message : "Excel oluşturulamadı.")
+                    )
+                  }
+                >
+                  Excel&apos;e aktar
+                </button>
+              </div>
               <p className="attendance-report-footnote">
+                Çalışma: giriş–çıkış arası (açık kayıt bugünse şimdiye kadar). Fazla mesai: tam gün
+                kayıtlarında vardiya başlangıcından akşam ezanına kadarki süreyi aşan kısım. Kart / Kod:
+                kartla ve kodla (kartını unutan) giriş yapılan gün sayısı.
+                <br />
                 {cutoff}&apos;e kadar giriş = Tam Gün
                 {attendanceSettings && (
                   <>
@@ -595,6 +700,7 @@ export default function AttendancePage() {
                     <td className="font-mono text-xs">
                       {row.entry ? formatTime(row.entry.checkInAt) : "—"}
                       <LateBadge row={row} />
+                      <EntrySourceBadge source={row.entry?.source} />
                     </td>
                     <td className="font-mono text-xs">
                       {row.entry ? formatTime(row.entry.checkOutAt) : "—"}
@@ -676,6 +782,7 @@ export default function AttendancePage() {
                           +{formatLateMinutes(row.lateMinutes)}
                         </span>
                       )}
+                      <EntrySourceBadge source={row.entry?.source} />
                     </p>
                     {row.entry?.note && (
                       <p className="mt-1 text-xs text-zinc-600">{row.entry.note}</p>

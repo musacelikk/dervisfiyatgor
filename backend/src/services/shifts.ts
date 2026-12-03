@@ -8,6 +8,7 @@ import {
   istanbulDateString,
   maghribCutoffUTC,
 } from "../lib/sunset";
+import { istanbulDateTimeToUtc } from "../lib/attendance";
 import {
   lateness,
   normalizeShift,
@@ -29,6 +30,9 @@ import type {
   AttendanceReportEmployee,
   AttendanceRow,
   AttendanceSummary,
+  EntrySource,
+  PresentNow,
+  PresentNowPerson,
   ShiftEntry,
 } from "../types/shift";
 
@@ -67,7 +71,15 @@ function mapEntry(row: Row): ShiftEntry {
         : statusForCheckIn(new Date(checkInAt)),
     note: row.note == null ? null : String(row.note),
     createdBy: row.created_by == null ? null : String(row.created_by),
+    source: entrySource(row.created_by),
   };
+}
+
+/** created_by: "nfc" → kart, boş → kod/telefonla giriş, diğerleri → yönetici. */
+export function entrySource(createdBy: unknown): EntrySource {
+  if (createdBy === "nfc") return "card";
+  if (createdBy == null || createdBy === "") return "code";
+  return "admin";
 }
 
 /* ————————————————— Token (aylık, cihazda saklanır) ————————————————— */
@@ -552,6 +564,33 @@ export async function getAttendanceSummary(
   };
 }
 
+/** Bir kaydın çalışma süresi ve beklenen süreyi aşan kısmı (dakika).
+ *  Açık kayıt bugünse şimdiye, geçmiş günse akşam ezanına kadar sayılır. */
+export function entryWorkMinutes(
+  entry: ShiftEntry,
+  expectedStart: string,
+  now = new Date()
+): { workMinutes: number; overtimeMinutes: number } {
+  const checkIn = new Date(entry.checkInAt).getTime();
+  const cutoff = maghribCutoffUTC(entry.workDate).getTime();
+  let end: number;
+  if (entry.checkOutAt) end = new Date(entry.checkOutAt).getTime();
+  else end = Math.min(now.getTime(), cutoff);
+  const workMinutes = Math.max(0, Math.round((end - checkIn) / 60000));
+
+  let expectedMinutes = 0;
+  try {
+    const start = istanbulDateTimeToUtc(entry.workDate, expectedStart).getTime();
+    expectedMinutes = Math.max(0, Math.round((cutoff - start) / 60000));
+  } catch {
+    expectedMinutes = 0;
+  }
+  // Yarım gün kayıtlarda fazla mesai hesaplanmaz.
+  const overtimeMinutes =
+    entry.status === "full" && expectedMinutes > 0 ? Math.max(0, workMinutes - expectedMinutes) : 0;
+  return { workMinutes, overtimeMinutes };
+}
+
 /** Haftalık/aylık rapor — aralıktaki toplam ve personel bazlı dağılım. */
 export async function getAttendanceReport(
   from: string,
@@ -560,6 +599,7 @@ export async function getAttendanceReport(
 ): Promise<AttendanceReport> {
   const rows = await listAttendance({ from, to, employeeId });
   const perEmployee = new Map<number, AttendanceReportEmployee>();
+  const now = new Date();
 
   for (const row of rows) {
     const current =
@@ -574,6 +614,11 @@ export async function getAttendanceReport(
         off: 0,
         late: 0,
         lateMinutes: 0,
+        workMinutes: 0,
+        overtimeMinutes: 0,
+        cardDays: 0,
+        codeDays: 0,
+        adminDays: 0,
       };
     if (row.status === "full") current.full++;
     else if (row.status === "half") current.half++;
@@ -583,22 +628,70 @@ export async function getAttendanceReport(
       current.late++;
       current.lateMinutes += row.lateMinutes;
     }
+    if (row.entry) {
+      const { workMinutes, overtimeMinutes } = entryWorkMinutes(row.entry, row.expectedStart, now);
+      current.workMinutes += workMinutes;
+      current.overtimeMinutes += overtimeMinutes;
+      if (row.entry.source === "card") current.cardDays++;
+      else if (row.entry.source === "code") current.codeDays++;
+      else current.adminDays++;
+    }
     perEmployee.set(row.employeeId, current);
   }
 
   const list = [...perEmployee.values()].sort((a, b) =>
     a.employeeName.localeCompare(b.employeeName, "tr")
   );
+  const sum = (key: keyof AttendanceReportEmployee) =>
+    list.reduce((total, e) => total + Number(e[key] ?? 0), 0);
   return {
     from,
     to,
-    full: list.reduce((sum, e) => sum + e.full, 0),
-    half: list.reduce((sum, e) => sum + e.half, 0),
-    absent: list.reduce((sum, e) => sum + e.absent, 0),
-    off: list.reduce((sum, e) => sum + e.off, 0),
-    late: list.reduce((sum, e) => sum + e.late, 0),
-    lateMinutes: list.reduce((sum, e) => sum + e.lateMinutes, 0),
+    full: sum("full"),
+    half: sum("half"),
+    absent: sum("absent"),
+    off: sum("off"),
+    late: sum("late"),
+    lateMinutes: sum("lateMinutes"),
+    workMinutes: sum("workMinutes"),
+    overtimeMinutes: sum("overtimeMinutes"),
+    cardDays: sum("cardDays"),
+    codeDays: sum("codeDays"),
+    adminDays: sum("adminDays"),
     perEmployee: list,
+  };
+}
+
+/** "Şu an" paneli: bugünün yoklamasından içeride / çıktı / gelmedi listeleri. */
+export async function getPresentNow(): Promise<PresentNow> {
+  const workDate = istanbulDateString();
+  const rows = await listAttendance({ from: workDate, to: workDate });
+  const toPerson = (row: AttendanceRow): PresentNowPerson => ({
+    employeeId: row.employeeId,
+    employeeName: row.employeeName,
+    shift: row.shift,
+    expectedStart: row.expectedStart,
+    checkInAt: row.entry?.checkInAt ?? null,
+    checkOutAt: row.entry?.checkOutAt ?? null,
+    source: row.entry?.source ?? null,
+    isLate: row.isLate,
+    lateMinutes: row.lateMinutes,
+    excuse: row.excuse,
+  });
+  const off = rows.find((r) => r.off)?.off ?? null;
+  const byCheckIn = (a: PresentNowPerson, b: PresentNowPerson) =>
+    (a.checkInAt ?? "").localeCompare(b.checkInAt ?? "");
+  return {
+    workDate,
+    serverTime: new Date().toISOString(),
+    isOffDay: Boolean(off && off.type === "full"),
+    offNote: off?.note ?? null,
+    inside: rows.filter((r) => r.entry && !r.entry.checkOutAt).map(toPerson).sort(byCheckIn),
+    left: rows.filter((r) => r.entry && r.entry.checkOutAt).map(toPerson).sort(byCheckIn),
+    notArrived: rows
+      .filter((r) => !r.entry && r.status === "absent")
+      .map(toPerson)
+      .sort((a, b) => a.expectedStart.localeCompare(b.expectedStart) || a.employeeName.localeCompare(b.employeeName, "tr")),
   };
 }
 

@@ -65,6 +65,75 @@ export async function setNfcTestMode(enabled: boolean): Promise<void> {
   await setSetting(NFC_TEST_MODE, enabled ? "true" : "false");
 }
 
+const NFC_ENROLL = "nfc_enroll";
+
+/** Bekleyen "sıradaki kartı şu personele ata" isteği (süresi dolmuşsa null). */
+export async function getNfcEnrollRaw(): Promise<{ employeeId: number; expiresAt: string } | null> {
+  const raw = await getSetting(NFC_ENROLL);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as { employeeId?: unknown; expiresAt?: unknown };
+    const employeeId = Number(parsed.employeeId);
+    const expiresAt = typeof parsed.expiresAt === "string" ? parsed.expiresAt : "";
+    if (!employeeId || !expiresAt || new Date(expiresAt).getTime() < Date.now()) return null;
+    return { employeeId, expiresAt };
+  } catch {
+    return null;
+  }
+}
+
+export async function setNfcEnrollRaw(value: { employeeId: number; expiresAt: string } | null): Promise<void> {
+  await setSetting(NFC_ENROLL, value ? JSON.stringify(value) : "");
+}
+
+export type NotifySettings = {
+  /** Vardiya saati geçtiği hâlde giriş yapmayanlar */
+  absent: boolean;
+  /** Geç giriş yapanlar */
+  late: boolean;
+  /** Akşam ezanına kadar çıkış okutmayanlar */
+  noCheckout: boolean;
+  /** Mesai saatinde 10 dk'dan uzun sinyal vermeyen kart okuyucu */
+  deviceOffline: boolean;
+};
+
+export const DEFAULT_NOTIFY_SETTINGS: NotifySettings = {
+  absent: true,
+  late: true,
+  noCheckout: true,
+  deviceOffline: true,
+};
+
+const NOTIFY_SETTINGS = "notify_settings";
+
+export async function getNotifySettings(): Promise<NotifySettings> {
+  const raw = await getSetting(NOTIFY_SETTINGS);
+  if (!raw) return { ...DEFAULT_NOTIFY_SETTINGS };
+  try {
+    const parsed = JSON.parse(raw) as Partial<NotifySettings>;
+    return {
+      absent: parsed.absent !== false,
+      late: parsed.late !== false,
+      noCheckout: parsed.noCheckout !== false,
+      deviceOffline: parsed.deviceOffline !== false,
+    };
+  } catch {
+    return { ...DEFAULT_NOTIFY_SETTINGS };
+  }
+}
+
+export async function setNotifySettings(input: Partial<NotifySettings>): Promise<NotifySettings> {
+  const current = await getNotifySettings();
+  const next: NotifySettings = {
+    absent: typeof input.absent === "boolean" ? input.absent : current.absent,
+    late: typeof input.late === "boolean" ? input.late : current.late,
+    noCheckout: typeof input.noCheckout === "boolean" ? input.noCheckout : current.noCheckout,
+    deviceOffline: typeof input.deviceOffline === "boolean" ? input.deviceOffline : current.deviceOffline,
+  };
+  await setSetting(NOTIFY_SETTINGS, JSON.stringify(next));
+  return next;
+}
+
 /* ————————————————— İzinli / kapalı günler ————————————————— */
 
 const SHOP_CLOSED_DAYS = "shop_closed_days";

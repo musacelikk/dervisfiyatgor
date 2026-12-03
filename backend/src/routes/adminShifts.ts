@@ -9,6 +9,7 @@ import {
   getAttendanceReport,
   getAttendanceSummary,
   getEmployeeAttendanceDetail,
+  getPresentNow,
   listAttendance,
 } from "../services/shifts";
 import {
@@ -63,6 +64,17 @@ router.get("/", async (req, res) => {
   } catch (err) {
     res.status(500).json({
       error: err instanceof Error ? err.message : "Yoklama yüklenemedi.",
+    });
+  }
+});
+
+/** "Şu an içeride" paneli — bugün kim içeride, kim çıktı, kim gelmedi. */
+router.get("/now", async (_req, res) => {
+  try {
+    res.json(await getPresentNow());
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Anlık durum yüklenemedi.",
     });
   }
 });
