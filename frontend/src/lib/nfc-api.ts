@@ -1,4 +1,4 @@
-import type { NfcCard, NfcOverview, NfcUnknownScan } from "@/types/nfc";
+import type { NfcCard, NfcLiveData, NfcOverview, NfcUnknownScan } from "@/types/nfc";
 
 async function nfcFetch<T>(url: string, fallback: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, { cache: "no-store", ...init });
@@ -34,4 +34,21 @@ export function dismissNfcUnknown(uid: string): Promise<{ unknown: NfcUnknownSca
   return nfcFetch(`/api/admin/nfc/unknown/${encodeURIComponent(uid)}`, "Kayıt silinemedi.", {
     method: "DELETE",
   });
+}
+
+export function fetchNfcLive(afterId = 0): Promise<NfcLiveData> {
+  const query = afterId > 0 ? `?after=${afterId}` : "";
+  return nfcFetch<NfcLiveData>(`/api/admin/nfc/live${query}`, "Canlı veriler yüklenemedi.");
+}
+
+export function setNfcTestMode(enabled: boolean): Promise<{ testMode: boolean }> {
+  return nfcFetch("/api/admin/nfc/test-mode", "Test modu değiştirilemedi.", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ enabled }),
+  });
+}
+
+export function clearNfcEvents(): Promise<{ events: [] }> {
+  return nfcFetch("/api/admin/nfc/events", "Kayıtlar silinemedi.", { method: "DELETE" });
 }

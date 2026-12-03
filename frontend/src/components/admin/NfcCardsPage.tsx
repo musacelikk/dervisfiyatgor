@@ -10,6 +10,7 @@ import {
 import type { NfcCard, NfcEmployeeOption, NfcUnknownScan } from "@/types/nfc";
 import AdminPageHeader from "./AdminPageHeader";
 import AdminIconButton from "./AdminIconButton";
+import NfcTabs from "./NfcTabs";
 import { IconTrash } from "./AdminIcons";
 
 /** Kart okutulduktan sonra listede görünmesi için arka planda yenileme aralığı. */
@@ -168,6 +169,7 @@ export default function NfcCardsPage() {
         title="NFC kartlar"
         description="Personel giriş-çıkış kartlarını tanımlayın."
       />
+      <NfcTabs />
 
       {error && <div className="admin-alert admin-alert-error mt-4">{error}</div>}
       {notice && <div className="admin-alert admin-alert-warn mt-4">{notice}</div>}

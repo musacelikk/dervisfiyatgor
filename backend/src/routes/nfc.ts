@@ -2,7 +2,7 @@ import crypto from "crypto";
 import { Router, type Request } from "express";
 import { getAuditContext } from "../lib/auditContext";
 import { logAuditFromContext } from "../services/audit";
-import { NfcCardError, handleScan } from "../services/nfcCards";
+import { NfcCardError, handleScan, touchDevice, type DeviceInfo } from "../services/nfcCards";
 
 /** Dükkandaki ESP32 + PN532 kart okuyucunun çağırdığı uç.
  *  Yetki: "X-Device-Key" başlığı = backend .env içindeki NFC_DEVICE_KEY. */
@@ -18,22 +18,50 @@ function deviceAuthorized(req: Request): boolean | null {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-router.post("/scan", async (req, res) => {
+function rejectUnauthorized(req: Request, res: import("express").Response): boolean {
   const auth = deviceAuthorized(req);
   if (auth === null) {
     res.status(503).json({ error: "NFC_DEVICE_KEY yapılandırılmamış." });
-    return;
+    return true;
   }
   if (!auth) {
     res.status(401).json({ error: "Geçersiz cihaz anahtarı." });
-    return;
+    return true;
   }
+  return false;
+}
+
+function deviceInfo(req: Request): Partial<DeviceInfo> {
+  const b = req.body ?? {};
+  return {
+    deviceId: b.deviceId,
+    ip: b.ip,
+    rssi: b.rssi,
+    firmware: b.firmware,
+    uptimeS: b.uptimeS,
+  };
+}
+
+/** Cihaz dakikada bir çağırır: canlı test sayfasında "çevrimiçi" görünmesi için. */
+router.post("/ping", async (req, res) => {
+  if (rejectUnauthorized(req, res)) return;
+  try {
+    await touchDevice(deviceInfo(req));
+    res.json({ ok: true, serverTime: new Date().toISOString() });
+  } catch (err) {
+    console.error("NFC ping hatası:", err);
+    res.status(500).json({ error: "Ping kaydedilemedi." });
+  }
+});
+
+router.post("/scan", async (req, res) => {
+  if (rejectUnauthorized(req, res)) return;
 
   const deviceId = typeof req.body?.deviceId === "string" ? req.body.deviceId.slice(0, 40) : "nfc";
   const ctx = getAuditContext(req, "system");
 
   try {
-    const result = await handleScan(req.body?.uid);
+    const result = await handleScan(req.body?.uid, deviceInfo(req));
 
     if (result.result === "checkin" || result.result === "checkout") {
       logAuditFromContext(

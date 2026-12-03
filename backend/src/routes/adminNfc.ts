@@ -5,13 +5,17 @@ import { logAuditFromContext } from "../services/audit";
 import {
   NfcCardError,
   assignCard,
+  clearEvents,
   dismissUnknown,
   employeeOptions,
   listCards,
+  listDevices,
+  listEvents,
   listUnknownScans,
   normalizeUid,
   removeCard,
 } from "../services/nfcCards";
+import { getNfcTestMode, setNfcTestMode } from "../services/settings";
 
 const router = Router();
 router.use(requireAdmin);
@@ -78,6 +82,46 @@ router.delete("/unknown/:uid", async (req, res) => {
     res.json({ unknown: await dismissUnknown(req.params.uid) });
   } catch (err) {
     sendError(res, err, "Kayıt silinemedi.");
+  }
+});
+
+/** Canlı test ekranı: cihaz durumu + son okutmalar. ?after=<id> ile yalnızca yeniler. */
+router.get("/live", async (req, res) => {
+  const afterRaw = Number(req.query.after);
+  const after = Number.isInteger(afterRaw) && afterRaw > 0 ? afterRaw : 0;
+  try {
+    const [events, devices, testMode] = await Promise.all([
+      listEvents(after, 50),
+      listDevices(),
+      getNfcTestMode(),
+    ]);
+    res.json({ events, devices, testMode, serverTime: new Date().toISOString() });
+  } catch (err) {
+    sendError(res, err, "Canlı veriler yüklenemedi.");
+  }
+});
+
+router.put("/test-mode", async (req, res) => {
+  const enabled = req.body?.enabled === true;
+  try {
+    await setNfcTestMode(enabled);
+    logAuditFromContext(getAuditContext(req), {
+      action: "nfc.test_mode",
+      resourceType: "nfc",
+      message: `NFC test modu ${enabled ? "açıldı" : "kapatıldı"}`,
+    });
+    res.json({ testMode: enabled });
+  } catch (err) {
+    sendError(res, err, "Test modu değiştirilemedi.");
+  }
+});
+
+router.delete("/events", async (_req, res) => {
+  try {
+    await clearEvents();
+    res.json({ events: [] });
+  } catch (err) {
+    sendError(res, err, "Kayıtlar silinemedi.");
   }
 });
 

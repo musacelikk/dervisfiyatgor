@@ -54,6 +54,17 @@ export async function setCatalogShowPrices(show: boolean): Promise<void> {
   await setSetting(CATALOG_SHOW_PRICES, show ? "true" : "false");
 }
 
+const NFC_TEST_MODE = "nfc_test_mode";
+
+/** NFC test modu açıkken kart okutmaları yoklamaya yazılmaz, yalnızca canlı test ekranında görünür. */
+export async function getNfcTestMode(): Promise<boolean> {
+  return (await getSetting(NFC_TEST_MODE)) === "true";
+}
+
+export async function setNfcTestMode(enabled: boolean): Promise<void> {
+  await setSetting(NFC_TEST_MODE, enabled ? "true" : "false");
+}
+
 /* ————————————————— İzinli / kapalı günler ————————————————— */
 
 const SHOP_CLOSED_DAYS = "shop_closed_days";
