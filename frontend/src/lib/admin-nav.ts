@@ -1,6 +1,7 @@
 import type { ComponentType } from "react";
 import {
   IconAttendance,
+  IconCard,
   IconCart,
   IconCatalog,
   IconDashboard,
@@ -67,6 +68,14 @@ export const ADMIN_NAV: AdminNavItem[] = [
     shortLabel: "Yoklama",
     description: "Mesai girişleri, tam/yarım gün ve raporlar",
     icon: IconAttendance,
+    exact: false,
+  },
+  {
+    href: "/admin/kartlar",
+    label: "NFC kartlar",
+    shortLabel: "Kart",
+    description: "Giriş-çıkış kartlarını personele tanımlayın",
+    icon: IconCard,
     exact: false,
   },
   {

@@ -128,3 +128,12 @@ export function IconTrash({ className = "h-4 w-4" }: IconProps) {
     </svg>
   );
 }
+
+export function IconCard({ className = "h-5 w-5" }: IconProps) {
+  return (
+    <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.75}>
+      <rect x="3" y="5" width="18" height="14" rx="2" />
+      <path strokeLinecap="round" strokeLinejoin="round" d="M7 15h4M14.5 9.5a3 3 0 010 5M17 8a5.5 5.5 0 010 8" />
+    </svg>
+  );
+}
