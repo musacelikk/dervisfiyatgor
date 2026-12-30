@@ -37,6 +37,18 @@ export function getHealth(): Promise<HealthStatus> {
   return request<HealthStatus>("/api/health");
 }
 
+/**
+ * Mağaza ekranı arka uca doğrudan bağlanır (yalnızca müşteriye açık alanlar gelir).
+ * Personel ekranı oturumlu ön yüz aracısını kullanır; alış/2. fiyat yetkiye göre eklenir.
+ */
+export type ProductSource = "store" | "personnel";
+
+function productUrl(source: ProductSource, kind: "find" | "search", params: URLSearchParams): string {
+  return source === "personnel"
+    ? `/api/yonetici/${kind}?${params}`
+    : `${API_URL}/api/products/${kind}?${params}`;
+}
+
 export interface LiveSearchCriteria {
   barcode?: string;
   stockCode?: string;
@@ -55,7 +67,8 @@ export async function findProductsPage(
   criteria: LiveSearchCriteria,
   offset: number,
   limit: number,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  source: ProductSource = "store"
 ): Promise<LiveSearchPage> {
   const params = new URLSearchParams();
   for (const [k, v] of Object.entries(criteria)) {
@@ -63,14 +76,28 @@ export async function findProductsPage(
   }
   params.set("offset", String(offset));
   params.set("limit", String(limit));
-  return request<LiveSearchPage>(`/api/products/find?${params}`, { signal });
+  let res: Response;
+  try {
+    res = await fetch(productUrl(source, "find", params), { signal });
+  } catch (err) {
+    throw new Error(apiErrorMessage(err));
+  }
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(typeof body.error === "string" ? body.error : apiErrorMessage(null, res.status));
+  }
+  return body as LiveSearchPage;
 }
 
-export async function searchProducts(by: SearchBy, q: string): Promise<SearchResult> {
+export async function searchProducts(
+  by: SearchBy,
+  q: string,
+  source: ProductSource = "store"
+): Promise<SearchResult> {
   const params = new URLSearchParams({ by, q });
   let res: Response;
   try {
-    res = await fetch(`${API_URL}/api/products/search?${params}`);
+    res = await fetch(productUrl(source, "search", params));
   } catch (err) {
     throw new Error(apiErrorMessage(err));
   }

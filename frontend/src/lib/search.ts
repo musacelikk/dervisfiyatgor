@@ -1,4 +1,4 @@
-import { searchProducts } from "@/lib/api";
+import { searchProducts, type ProductSource } from "@/lib/api";
 import type { Product, SearchBy } from "@/types/product";
 
 export const FIELD_LABELS: Record<SearchBy, string> = {
@@ -40,14 +40,17 @@ export function validateCriteria(criteria: SearchCriterion[]): string | null {
 }
 
 /** Barkod okutma: önce barkod, bulunamazsa stok kodu dene */
-export async function lookupByScannedCode(code: string): Promise<Product[]> {
+export async function lookupByScannedCode(
+  code: string,
+  source: ProductSource = "store"
+): Promise<Product[]> {
   const trimmed = code.trim();
   if (!trimmed) return [];
 
-  const byBarcode = await searchProducts("barcode", trimmed);
+  const byBarcode = await searchProducts("barcode", trimmed, source);
   if (byBarcode.products.length > 0) return byBarcode.products;
 
-  const byStock = await searchProducts("stockCode", trimmed);
+  const byStock = await searchProducts("stockCode", trimmed, source);
   return byStock.products;
 }
 

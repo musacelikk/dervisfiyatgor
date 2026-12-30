@@ -41,6 +41,9 @@ import { closeExpiredShiftEntries } from "./services/shifts";
 import { runNotificationChecks } from "./services/notifications";
 
 const app = express();
+// Railway/Vercel önünde tek vekil sunucu var; req.ip istemcinin gerçek IP'sini versin
+// (istemcinin kendi yazdığı X-Forwarded-For değerlerine güvenilmez). TRUST_PROXY ile değiştirilebilir.
+app.set("trust proxy", Number(process.env.TRUST_PROXY ?? 1));
 const PORT = Number(process.env.PORT) || 4000;
 const CORS_ORIGIN = process.env.CORS_ORIGIN ?? "http://localhost:3000";
 

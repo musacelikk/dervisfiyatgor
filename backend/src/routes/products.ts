@@ -7,7 +7,12 @@ import {
   cleanFindCriteria,
   hasFindCriteria,
 } from "../lib/productFind";
-import { getAuditContext } from "../lib/auditContext";
+import {
+  productJsonFor,
+  resolveProductViewer,
+  viewerAuditContext,
+  viewerClientKey,
+} from "../lib/productViewer";
 import { logAuditFromContext } from "../services/audit";
 import { listImagesForStockCodes } from "../services/productImages";
 import { listCategories, listCategoriesForStockCodes } from "../services/categories";
@@ -16,41 +21,41 @@ import type { ProductRow } from "../types/product";
 
 const router = Router();
 
-function rowToJson(row: ProductRow) {
-  return {
-    stockCode: row.stock_code,
-    name: row.name,
-    unit: row.unit,
-    barcode: row.barcode,
-    salePrice1: row.sale_price_1,
-    salePrice2: row.sale_price_2,
-    purchasePrice1: row.purchase_price_1,
-    purchasePrice2: row.purchase_price_2,
-    remainingQty: row.remaining_qty,
-    description1: row.description_1,
-    description2: row.description_2,
-    group: row.group_name,
-  };
-}
-
 const VALID_BY = new Set<SearchBy>(["barcode", "stockCode", "name", "group"]);
 
-/** Yazdıkça aramada her duraksama ayrı kayıt olmasın: aynı istemcinin birbirini
- *  genişleten sorguları (ca → cam → cam bardak) 30 sn içinde tek kayıt sayılır. */
+/**
+ * Yazdıkça aramada her duraksama ayrı kayıt olmasın: aynı istemcinin birbirini
+ * genişleten sorguları (ca → cam → cam bardak) bir pencere içinde tek kayıt sayılır.
+ * Pencere yalnızca kayıt yazıldığında başlar (sürekli istekle uzatılamaz); kayıt
+ * yazılmayan isteklerde de aynı kural geçerli (sayfa numarasından bağımsız).
+ */
 const FIND_AUDIT_WINDOW_MS = 30_000;
+const FIND_AUDIT_MAX_KEYS = 5000;
 const lastFindAudit = new Map<string, { q: string; at: number }>();
+
+const auditSweep = setInterval(() => {
+  const now = Date.now();
+  for (const [k, v] of lastFindAudit) {
+    if (now - v.at > FIND_AUDIT_WINDOW_MS) lastFindAudit.delete(k);
+  }
+}, 60_000);
+auditSweep.unref?.();
 
 function shouldAuditFind(clientKey: string, q: string): boolean {
   const now = Date.now();
   const prev = lastFindAudit.get(clientKey);
+  const related = prev && (q.startsWith(prev.q) || prev.q.startsWith(q));
+  if (prev && related && now - prev.at <= FIND_AUDIT_WINDOW_MS) return false;
+
+  // Yazıldı: pencereyi bu kayıtla başlat; Map ekleme sırası = en eskiden yeniye.
+  lastFindAudit.delete(clientKey);
   lastFindAudit.set(clientKey, { q, at: now });
-  if (lastFindAudit.size > 5000) {
-    for (const [k, v] of lastFindAudit) {
-      if (now - v.at > FIND_AUDIT_WINDOW_MS) lastFindAudit.delete(k);
-    }
+  while (lastFindAudit.size > FIND_AUDIT_MAX_KEYS) {
+    const oldest = lastFindAudit.keys().next().value;
+    if (oldest === undefined) break;
+    lastFindAudit.delete(oldest);
   }
-  if (!prev || now - prev.at > FIND_AUDIT_WINDOW_MS) return true;
-  return !(q.startsWith(prev.q) || prev.q.startsWith(q));
+  return true;
 }
 
 /** Canlı arama — barkod, stok kodu, ad ve grup tek sorguda; sayfalı (offset/limit). */
@@ -74,44 +79,44 @@ router.get("/find", async (req, res) => {
   const limit = Math.min(FIND_MAX_PAGE_SIZE, Math.max(1, limitRaw));
 
   try {
+    const viewer = await resolveProductViewer(req);
     const { rows, total } = await findProducts(criteria, offset, limit);
     const imageMap = await listImagesForStockCodes(rows.map((r) => r.stock_code));
     const products = rows.map((row) => {
       const images = imageMap.get(row.stock_code) ?? [];
       return {
-        ...rowToJson(row),
+        ...productJsonFor(row, viewer),
         images: images.map((img) => ({ id: img.id, url: img.url, sortOrder: img.sortOrder })),
         imageUrl: images[0]?.url ?? null,
       };
     });
 
-    if (offset === 0) {
-      const summary = [criteria.barcode, criteria.stockCode, criteria.name, criteria.group]
-        .filter(Boolean)
-        .join(" · ");
-      const clientKey = `${req.ip ?? ""}|${String(req.headers["user-agent"] ?? "").slice(0, 80)}`;
-      if (shouldAuditFind(clientKey, summary.toLocaleLowerCase("tr-TR"))) {
-        const top = rows[0];
-        logAuditFromContext(getAuditContext(req, "store"), {
-          action: "product.search",
-          resourceType: "product",
-          resourceId: top?.stock_code ?? summary,
-          message:
-            total > 0 ? `Ürün sorgusu: ${summary} (${total} sonuç)` : `Ürün bulunamadı: ${summary}`,
-          metadata: {
-            ...criteria,
-            query: summary,
-            resultCount: total,
-            stockCode: top?.stock_code ?? null,
-            productName: top?.name ?? null,
-          },
-          success: total > 0,
-        });
-      }
+    const summary = [criteria.barcode, criteria.stockCode, criteria.name, criteria.group]
+      .filter(Boolean)
+      .join(" · ");
+    if (shouldAuditFind(viewerClientKey(req, viewer), summary.toLocaleLowerCase("tr-TR"))) {
+      const top = rows[0];
+      logAuditFromContext(viewerAuditContext(req, viewer), {
+        action: "product.search",
+        resourceType: "product",
+        resourceId: top?.stock_code ?? summary,
+        message:
+          total > 0 ? `Ürün sorgusu: ${summary} (${total} sonuç)` : `Ürün bulunamadı: ${summary}`,
+        metadata: {
+          ...criteria,
+          query: summary,
+          offset,
+          resultCount: total,
+          stockCode: top?.stock_code ?? null,
+          productName: top?.name ?? null,
+        },
+        success: total > 0,
+      });
     }
 
-    // Aynı sorgu kısa sürede tekrar gelirse (silip yeniden yazma) tarayıcı önbelleği yanıtlar.
-    res.set("Cache-Control", "private, max-age=30");
+    res.set("Vary", "X-Employee-Session, X-Admin-Session, X-Admin-Key");
+    // Mağaza: aynı sorgu kısa sürede tekrar gelirse (silip yeniden yazma) tarayıcı önbelleği yanıtlar.
+    res.set("Cache-Control", viewer.kind === "store" ? "private, max-age=30" : "no-store");
     res.json({
       products,
       total,
@@ -227,12 +232,13 @@ router.get("/search", async (req, res) => {
     return;
   }
 
+  const viewer = await resolveProductViewer(req);
   const rows = await searchProducts(by, q);
   const imageMap = await listImagesForStockCodes(rows.map((r) => r.stock_code));
   const products = rows.map((row) => {
     const images = imageMap.get(row.stock_code) ?? [];
     return {
-      ...rowToJson(row),
+      ...productJsonFor(row, viewer),
       images: images.map((img) => ({
         id: img.id,
         url: img.url,
@@ -242,7 +248,7 @@ router.get("/search", async (req, res) => {
     };
   });
 
-  const ctx = getAuditContext(req, "store");
+  const ctx = viewerAuditContext(req, viewer);
   const top = rows[0];
   logAuditFromContext(ctx, {
     action: "product.search",

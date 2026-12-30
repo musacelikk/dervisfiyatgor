@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { findProductsPage, type LiveSearchCriteria } from "@/lib/api";
+import { findProductsPage, type LiveSearchCriteria, type ProductSource } from "@/lib/api";
 import type { Product } from "@/types/product";
 
 /** Yazmayı bıraktıktan sonra beklenen süre (her tuşta istek atılmaz). */
@@ -69,7 +69,8 @@ type CacheEntry = { at: number; products: Product[]; total: number; hasMore: boo
 
 export function useLiveProductSearch(
   fields: Record<Field, string>,
-  enabled: boolean
+  enabled: boolean,
+  source: ProductSource = "store"
 ): LiveSearchState {
   const [products, setProducts] = useState<Product[]>([]);
   const [total, setTotal] = useState(0);
@@ -118,7 +119,7 @@ export function useLiveProductSearch(
       setLoading(true);
       setError(null);
       try {
-        const page = await findProductsPage(criteria, 0, PAGE_SIZE, ctrl.signal);
+        const page = await findProductsPage(criteria, 0, PAGE_SIZE, ctrl.signal, source);
         if (ctrl.signal.aborted || currentKey.current !== key) return;
         setProducts(page.products);
         setTotal(page.total);
@@ -148,7 +149,7 @@ export function useLiveProductSearch(
     };
     // criteria, key'den türetilir; key değişince yeniden çalışır.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, enabled, active]);
+  }, [key, enabled, active, source]);
 
   const loadMore = useCallback(() => {
     if (loading || loadingMore || !hasMore) return;
@@ -156,7 +157,7 @@ export function useLiveProductSearch(
     const ctrl = new AbortController();
     abortRef.current = ctrl;
     setLoadingMore(true);
-    void findProductsPage(currentCriteria.current, offsetRef.current, PAGE_SIZE, ctrl.signal)
+    void findProductsPage(currentCriteria.current, offsetRef.current, PAGE_SIZE, ctrl.signal, source)
       .then((page) => {
         if (ctrl.signal.aborted || currentKey.current !== key) return;
         offsetRef.current += page.products.length;
@@ -176,7 +177,7 @@ export function useLiveProductSearch(
       .finally(() => {
         if (!ctrl.signal.aborted) setLoadingMore(false);
       });
-  }, [loading, loadingMore, hasMore]);
+  }, [loading, loadingMore, hasMore, source]);
 
   const on = enabled && active;
   return {

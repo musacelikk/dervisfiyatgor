@@ -114,7 +114,8 @@ export default function ScanPage({
 
   const live = useLiveProductSearch(
     { barcode, stockCode, name: productName, group: productGroup },
-    apiOnline
+    apiOnline,
+    isManager ? "personnel" : "store"
   );
 
   const handleBarcodeScan = useCallback(
@@ -138,7 +139,7 @@ export default function ScanPage({
       }
 
       try {
-        const products = await lookupByScannedCode(trimmed);
+        const products = await lookupByScannedCode(trimmed, isManager ? "personnel" : "store");
         setResults(products);
 
         if (products.length > 0) {
@@ -156,7 +157,7 @@ export default function ScanPage({
         setBarcodeLookup(false);
       }
     },
-    [apiOnline]
+    [apiOnline, isManager]
   );
 
   const clearFields = () => {
