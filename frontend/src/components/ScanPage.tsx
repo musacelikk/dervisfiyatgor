@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import AppHeader from "@/components/AppHeader";
 import BarcodeScanner from "@/components/BarcodeScanner";
 import BottomSheet from "@/components/BottomSheet";
@@ -14,12 +14,8 @@ import { IconBarcode, IconLayers, IconSearch, IconTag } from "@/components/store
 import { getHealth } from "@/lib/api";
 import { cartTotal } from "@/lib/cart";
 import { useStoreCart } from "@/lib/use-store-cart";
-import {
-  buildCriteria,
-  lookupByScannedCode,
-  runProductSearch,
-  validateCriteria,
-} from "@/lib/search";
+import { lookupByScannedCode } from "@/lib/search";
+import { useLiveProductSearch } from "@/lib/use-live-search";
 import { hasPermission, type PermissionId } from "@/lib/permissions";
 import type { Product } from "@/types/product";
 
@@ -42,6 +38,24 @@ function StatusBanner({
       {children}
     </p>
   );
+}
+
+/** Liste sonuna gelince sonraki sayfayı yükler. */
+function LoadMoreSentinel({ onVisible, disabled }: { onVisible: () => void; disabled: boolean }) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || disabled || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) onVisible();
+      },
+      { rootMargin: "400px 0px" }
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [onVisible, disabled]);
+  return <div ref={ref} aria-hidden="true" className="h-px w-full" />;
 }
 
 interface ScanPageProps {
@@ -69,7 +83,6 @@ export default function ScanPage({
   const [sheetView, setSheetView] = useState<"list" | "detail">("list");
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [sheetTitle, setSheetTitle] = useState("Sonuçlar");
-  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [catalogCount, setCatalogCount] = useState<number | null>(null);
   const [apiOnline, setApiOnline] = useState(true);
@@ -99,73 +112,10 @@ export default function ScanPage({
     void refreshHealth();
   }, [refreshHealth]);
 
-  const openResults = useCallback(
-    (products: Product[], options?: { fromBarcode?: boolean }) => {
-      setResults(products);
-
-      if (products.length === 1 && options?.fromBarcode) {
-        setSelectedProduct(products[0]);
-        setSheetView("detail");
-        setSheetTitle("Ürün detayı");
-      } else {
-        setSelectedProduct(null);
-        setSheetView("list");
-        setSheetTitle(
-          products.length > 0
-            ? `${products.length} ürün bulundu`
-            : "Sonuç bulunamadı"
-        );
-      }
-
-      setSheetOpen(true);
-    },
-    []
+  const live = useLiveProductSearch(
+    { barcode, stockCode, name: productName, group: productGroup },
+    apiOnline
   );
-
-  const executeSearch = useCallback(
-    async (fields: {
-      barcode: string;
-      stockCode: string;
-      productName: string;
-      productGroup: string;
-      fromBarcode?: boolean;
-    }) => {
-      const criteria = buildCriteria(fields);
-      const validationError = validateCriteria(criteria);
-      if (validationError) {
-        setError(validationError);
-        return;
-      }
-
-      if (!apiOnline) {
-        setError("Sunucuya ulaşılamıyor. Bağlantınızı kontrol edin.");
-        return;
-      }
-
-      setLoading(true);
-      setError(null);
-
-      try {
-        const products = await runProductSearch(criteria);
-        openResults(products, { fromBarcode: fields.fromBarcode });
-      } catch (err) {
-        setResults([]);
-        setError(err instanceof Error ? err.message : "Arama başarısız.");
-      } finally {
-        setLoading(false);
-      }
-    },
-    [apiOnline, openResults]
-  );
-
-  const handleFilter = useCallback(() => {
-    void executeSearch({
-      barcode,
-      stockCode,
-      productName,
-      productGroup,
-    });
-  }, [barcode, stockCode, productName, productGroup, executeSearch]);
 
   const handleBarcodeScan = useCallback(
     async (code: string) => {
@@ -230,6 +180,15 @@ export default function ScanPage({
     setSelectedProduct(product);
     setSheetView("detail");
     setSheetTitle("Ürün detayı");
+  };
+
+  /** Canlı sonuç listesinden ürün detayı — sheet yalnızca detayı gösterir. */
+  const openLiveDetail = (product: Product) => {
+    setResults([]);
+    setSelectedProduct(product);
+    setSheetView("detail");
+    setSheetTitle("Ürün detayı");
+    setSheetOpen(true);
   };
 
   const handleAddToCart = (product: Product, quantity = 1) => {
@@ -342,25 +301,61 @@ export default function ScanPage({
             />
           </div>
 
-          <button
-            type="button"
-            onClick={handleFilter}
-            disabled={loading || !apiOnline}
-            className={isManager ? "btn-primary mt-4" : "store-search-btn mt-3"}
-          >
-            {loading ? (
+          <p className="store-live-hint" aria-live="polite">
+            {live.hint ??
+              (live.active
+                ? null
+                : "Yazmaya başlayın, sonuçlar otomatik listelenir.")}
+          </p>
+        </section>
+
+        {live.active && (
+          <section className="store-live-results" aria-label="Arama sonuçları" aria-busy={live.loading}>
+            <div className="store-live-results-head">
+              <h2>
+                {live.loading && live.products.length === 0
+                  ? "Aranıyor…"
+                  : live.total > 0
+                    ? `${live.total.toLocaleString("tr-TR")} ürün bulundu`
+                    : live.error
+                      ? "Arama yapılamadı"
+                      : "Sonuç bulunamadı"}
+              </h2>
+              {live.loading && (
+                <span className="store-live-spinner" aria-hidden="true" />
+              )}
+            </div>
+
+            {live.error && <StatusBanner variant="error">{live.error}</StatusBanner>}
+
+            {!live.error && !(live.loading && live.products.length === 0) && (
+              <div className={live.loading ? "store-live-list is-stale" : "store-live-list"}>
+                <ProductResultList
+                  products={live.products}
+                  onSelect={openLiveDetail}
+                  storeMode
+                  onAddToCart={handleAddToCart}
+                />
+              </div>
+            )}
+
+            {live.hasMore && !live.error && (
               <>
-                <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white" />
-                Aranıyor…
-              </>
-            ) : (
-              <>
-                {!isManager && <IconSearch className="h-4 w-4" />}
-                Ürün ara
+                <LoadMoreSentinel onVisible={live.loadMore} disabled={live.loading || live.loadingMore} />
+                <button
+                  type="button"
+                  className="store-live-more"
+                  onClick={live.loadMore}
+                  disabled={live.loadingMore}
+                >
+                  {live.loadingMore
+                    ? "Yükleniyor…"
+                    : `Daha fazla göster (${(live.total - live.products.length).toLocaleString("tr-TR")} kaldı)`}
+                </button>
               </>
             )}
-          </button>
-        </section>
+          </section>
+        )}
       </main>
 
       <BottomSheet

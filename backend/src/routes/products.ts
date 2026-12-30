@@ -1,5 +1,12 @@
 import { Router } from "express";
-import { listProductsPaged, searchProducts, type SearchBy } from "../services/db";
+import { findProducts, listProductsPaged, searchProducts, type SearchBy } from "../services/db";
+import {
+  FIND_MAX_PAGE_SIZE,
+  FIND_MIN_TEXT_LENGTH,
+  FIND_PAGE_SIZE,
+  cleanFindCriteria,
+  hasFindCriteria,
+} from "../lib/productFind";
 import { getAuditContext } from "../lib/auditContext";
 import { logAuditFromContext } from "../services/audit";
 import { listImagesForStockCodes } from "../services/productImages";
@@ -27,6 +34,95 @@ function rowToJson(row: ProductRow) {
 }
 
 const VALID_BY = new Set<SearchBy>(["barcode", "stockCode", "name", "group"]);
+
+/** Yazdıkça aramada her duraksama ayrı kayıt olmasın: aynı istemcinin birbirini
+ *  genişleten sorguları (ca → cam → cam bardak) 30 sn içinde tek kayıt sayılır. */
+const FIND_AUDIT_WINDOW_MS = 30_000;
+const lastFindAudit = new Map<string, { q: string; at: number }>();
+
+function shouldAuditFind(clientKey: string, q: string): boolean {
+  const now = Date.now();
+  const prev = lastFindAudit.get(clientKey);
+  lastFindAudit.set(clientKey, { q, at: now });
+  if (lastFindAudit.size > 5000) {
+    for (const [k, v] of lastFindAudit) {
+      if (now - v.at > FIND_AUDIT_WINDOW_MS) lastFindAudit.delete(k);
+    }
+  }
+  if (!prev || now - prev.at > FIND_AUDIT_WINDOW_MS) return true;
+  return !(q.startsWith(prev.q) || prev.q.startsWith(q));
+}
+
+/** Canlı arama — barkod, stok kodu, ad ve grup tek sorguda; sayfalı (offset/limit). */
+router.get("/find", async (req, res) => {
+  const criteria = cleanFindCriteria({
+    barcode: typeof req.query.barcode === "string" ? req.query.barcode : undefined,
+    stockCode: typeof req.query.stockCode === "string" ? req.query.stockCode : undefined,
+    name: typeof req.query.name === "string" ? req.query.name : undefined,
+    group: typeof req.query.group === "string" ? req.query.group : undefined,
+  });
+
+  if (!hasFindCriteria(criteria)) {
+    res.status(400).json({
+      error: `En az bir alan girin (ürün adı ve grup için en az ${FIND_MIN_TEXT_LENGTH} karakter).`,
+    });
+    return;
+  }
+
+  const offset = Math.max(0, Math.floor(Number(req.query.offset) || 0));
+  const limitRaw = Math.floor(Number(req.query.limit) || FIND_PAGE_SIZE);
+  const limit = Math.min(FIND_MAX_PAGE_SIZE, Math.max(1, limitRaw));
+
+  try {
+    const { rows, total } = await findProducts(criteria, offset, limit);
+    const imageMap = await listImagesForStockCodes(rows.map((r) => r.stock_code));
+    const products = rows.map((row) => {
+      const images = imageMap.get(row.stock_code) ?? [];
+      return {
+        ...rowToJson(row),
+        images: images.map((img) => ({ id: img.id, url: img.url, sortOrder: img.sortOrder })),
+        imageUrl: images[0]?.url ?? null,
+      };
+    });
+
+    if (offset === 0) {
+      const summary = [criteria.barcode, criteria.stockCode, criteria.name, criteria.group]
+        .filter(Boolean)
+        .join(" · ");
+      const clientKey = `${req.ip ?? ""}|${String(req.headers["user-agent"] ?? "").slice(0, 80)}`;
+      if (shouldAuditFind(clientKey, summary.toLocaleLowerCase("tr-TR"))) {
+        const top = rows[0];
+        logAuditFromContext(getAuditContext(req, "store"), {
+          action: "product.search",
+          resourceType: "product",
+          resourceId: top?.stock_code ?? summary,
+          message:
+            total > 0 ? `Ürün sorgusu: ${summary} (${total} sonuç)` : `Ürün bulunamadı: ${summary}`,
+          metadata: {
+            ...criteria,
+            query: summary,
+            resultCount: total,
+            stockCode: top?.stock_code ?? null,
+            productName: top?.name ?? null,
+          },
+          success: total > 0,
+        });
+      }
+    }
+
+    // Aynı sorgu kısa sürede tekrar gelirse (silip yeniden yazma) tarayıcı önbelleği yanıtlar.
+    res.set("Cache-Control", "private, max-age=30");
+    res.json({
+      products,
+      total,
+      offset,
+      limit,
+      hasMore: offset + products.length < total,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : "Arama başarısız." });
+  }
+});
 
 function parseLimit(raw: unknown): number {
   const n = Number(raw);

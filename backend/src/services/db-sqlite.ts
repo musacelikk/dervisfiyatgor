@@ -3,6 +3,27 @@ import path from "path";
 import fs from "fs";
 import type { Product, ProductRow } from "../types/product";
 import { buildSearchLikePattern, normalizeSearchText, productNormValues } from "../lib/searchNormalize";
+import { buildFindSql, type ProductFindCriteria } from "../lib/productFind";
+
+/** Canlı arama: tüm kriterler tek sorguda, sayfalı; toplam sayı aynı sorgudan gelir. */
+export function findProducts(
+  criteria: ProductFindCriteria,
+  offset: number,
+  limit: number
+): { rows: ProductRow[]; total: number } {
+  const { where, orderBy, params } = buildFindSql(criteria);
+  const rows = getDb()
+    .prepare(
+      `SELECT ${selectFields}, COUNT(*) OVER() AS total_count FROM products
+       WHERE ${where} ORDER BY ${orderBy} LIMIT ? OFFSET ?`
+    )
+    .all(...params, limit, offset) as (ProductRow & { total_count: number })[];
+  const total = rows.length > 0 ? Number(rows[0].total_count) : 0;
+  return {
+    rows: rows.map(({ total_count: _t, ...r }) => r as ProductRow),
+    total,
+  };
+}
 
 /** Vercel serverless: yalnızca /tmp yazılabilir; yerelde backend/data kullanılır. */
 function resolveDataDir(): string {

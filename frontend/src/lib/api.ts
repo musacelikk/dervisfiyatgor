@@ -1,4 +1,4 @@
-import type { HealthStatus, SearchBy, SearchResult } from "@/types/product";
+import type { HealthStatus, Product, SearchBy, SearchResult } from "@/types/product";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
 
@@ -35,6 +35,35 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export function getHealth(): Promise<HealthStatus> {
   return request<HealthStatus>("/api/health");
+}
+
+export interface LiveSearchCriteria {
+  barcode?: string;
+  stockCode?: string;
+  name?: string;
+  group?: string;
+}
+
+export interface LiveSearchPage {
+  products: Product[];
+  total: number;
+  hasMore: boolean;
+}
+
+/** Yazdıkça arama — tüm alanlar tek istekte, sayfalı. */
+export async function findProductsPage(
+  criteria: LiveSearchCriteria,
+  offset: number,
+  limit: number,
+  signal?: AbortSignal
+): Promise<LiveSearchPage> {
+  const params = new URLSearchParams();
+  for (const [k, v] of Object.entries(criteria)) {
+    if (v) params.set(k, v);
+  }
+  params.set("offset", String(offset));
+  params.set("limit", String(limit));
+  return request<LiveSearchPage>(`/api/products/find?${params}`, { signal });
 }
 
 export async function searchProducts(by: SearchBy, q: string): Promise<SearchResult> {

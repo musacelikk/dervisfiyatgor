@@ -4,6 +4,7 @@ import {
   normalizeSearchText,
   productNormValues,
 } from "../lib/searchNormalize";
+import { buildFindSql, toPgPlaceholders, type ProductFindCriteria } from "../lib/productFind";
 import type { Product, ProductRow } from "../types/product";
 
 const selectFields = `
@@ -13,6 +14,25 @@ const selectFields = `
 `;
 
 const NAME_SEARCH_LIMIT = 30;
+
+/** Canlı arama: tüm kriterler tek sorguda, sayfalı; toplam sayı aynı sorgudan gelir. */
+export async function findProducts(
+  criteria: ProductFindCriteria,
+  offset: number,
+  limit: number
+): Promise<{ rows: ProductRow[]; total: number }> {
+  const { where, orderBy, params } = buildFindSql(criteria);
+  const sql = toPgPlaceholders(
+    `SELECT ${selectFields}, COUNT(*) OVER() AS total_count FROM products
+     WHERE ${where} ORDER BY ${orderBy} LIMIT ? OFFSET ?`
+  );
+  const { rows } = await getPool().query(sql, [...params, limit, offset]);
+  const total = rows.length > 0 ? Number(rows[0].total_count) : 0;
+  return {
+    rows: rows.map(({ total_count: _t, ...r }) => r as ProductRow),
+    total,
+  };
+}
 
 export type SearchBy = "barcode" | "stockCode" | "name" | "group";
 

@@ -1,5 +1,6 @@
 import { isPostgres } from "../lib/database";
 import type { Product, ProductRow } from "../types/product";
+import type { ProductFindCriteria } from "../lib/productFind";
 import * as sqlite from "./db-sqlite";
 import * as pg from "./db-pg";
 
@@ -30,6 +31,15 @@ export async function upsertProducts(products: Product[]): Promise<number> {
 export async function searchProducts(by: SearchBy, query: string): Promise<ProductRow[]> {
   if (isPostgres()) return pg.searchProducts(by, query);
   return sqlite.searchProducts(by, query);
+}
+
+export async function findProducts(
+  criteria: ProductFindCriteria,
+  offset: number,
+  limit: number
+): Promise<{ rows: ProductRow[]; total: number }> {
+  if (isPostgres()) return pg.findProducts(criteria, offset, limit);
+  return sqlite.findProducts(criteria, offset, limit);
 }
 
 export async function getProductByCode(code: string): Promise<ProductRow | undefined> {
